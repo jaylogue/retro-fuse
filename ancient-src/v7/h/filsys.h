@@ -24,4 +24,8 @@ struct	filsys {
 	int16_t	s_n;       	/* " " */
 	char   	s_fname[6];	/* file system name */
 	char   	s_fpack[6];	/* file system pack name */
+	/* MUTOS 1700 only */
+	char   	s_clean;   	/* S_CLEAN if structure is properly closed */
 } __attribute__((packed));
+
+#define	S_CLEAN	0106		/* MUTOS: arbitrary magic value  */

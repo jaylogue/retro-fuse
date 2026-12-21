@@ -130,7 +130,7 @@ elif fsHandlerBaseName == 'v7fs':
     import V7Tests
     import V7BlockSizeTests
     testSuite = unittest.TestLoader().loadTestsFromModule(V7Tests)
-    # 1024-byte blocks (-o blocksize)
+    # other block sizes (-o blocksize) and the MUTOS 1700 layout (-o mutos)
     testSuite.addTests(unittest.TestLoader().loadTestsFromModule(V7BlockSizeTests))
 elif fsHandlerBaseName == 'v6fs':
     import V6Tests

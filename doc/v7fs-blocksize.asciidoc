@@ -1,4 +1,4 @@
-= v7fs: 1024-byte blocks
+= v7fs: 1024-byte blocks and MUTOS 1700
 
 == Block size
 
@@ -17,9 +17,39 @@ The `fssize` and `fsoffset` options, and the inode table size given with
 `-o initfs=<isize>`, are in filesystem blocks, as with the `bsd29fs` handler. For
 standard 512-byte filesystems their meaning does not change.
 
+== MUTOS 1700
+
+MUTOS 1700 is a Seventh-Edition derivative for the Robotron A7100/A7150 personal
+computers. Its filesystem is a v7 filesystem with 1024-byte blocks and a few
+differences in the superblock:
+
+* `NICFREE` is 100 instead of 50, in the superblock and in free list blocks, which
+  shifts all superblock fields after `s_free[]`.
+* An `s_clean` byte follows `s_fpack` at the end of the superblock (`S_CLEAN` = 0106).
+* The kernel keeps `s_tfree` and `s_tinode` up to date.
+
+`-o mutos` selects this layout and implies `-o blocksize=1024`:
+
+[source,ShellSession]
+----
+$ v7fs -o mutos mutos.img /mnt/x
+----
+
+With `-o mutos`, `v7fs` follows the MUTOS rules:
+
+* `s_tfree` and `s_tinode` are updated on every block and inode allocation and free.
+* Like the MUTOS mount system call, a filesystem whose `s_clean` is not `S_CLEAN` is
+  only mounted with `-o ro` (with a warning). Run fsck on MUTOS, or mount read-only.
+* On a read-write mount `s_clean` is cleared, and it is set again on unmount and by
+  `-o initfs`.
+
+A cleanly unmounted MUTOS filesystem mounted without `-o mutos` is recognized and the
+mount is refused. A MUTOS filesystem that was not cleanly unmounted cannot be
+recognized this way.
+
 == Tests
 
-`make test-v7fs` also runs the file I/O tests with `-o blocksize=1024`
-(`test/V7BlockSizeTests.py`). As no simulator is available for this block size, the
-final check reads the image with an independent Python reader instead of running
-fsck on a simulated system.
+`make test-v7fs` also runs the file I/O tests with `-o mutos` and with
+`-o blocksize=1024` (`test/V7BlockSizeTests.py`). As no simulator is available for
+these filesystems, the final check reads the image with an independent Python reader
+instead of running fsck on a simulated system.

@@ -33,6 +33,7 @@ struct retrofuse_config {
     uint32_t fssize;
     uint32_t fsoffset;
     uint32_t blocksize; /* filesystem block size (-o blocksize, v7fs only), 0 if not given */
+    int mutos;          /* MUTOS 1700 superblock layout (-o mutos, v7fs only) */
     const char *mountpoint;
     int overwrite;
     int readonly;

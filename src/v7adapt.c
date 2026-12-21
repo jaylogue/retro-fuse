@@ -66,7 +66,7 @@ struct v7_buf v7_bfreelist;
 /* Filesystem parameters, standard v7 values by default. */
 struct v7_fsparams v7_fsparams = {
     .bsize = 512, .bshift = 9, .nindir = 128, .nshift = 7,
-    .inopb = 8, .inoshift = 3, .nicfree = 50
+    .inopb = 8, .inoshift = 3, .nicfree = 50, .mutos = 0
 };
 
 /* On-disk image of the superblock block, as last read or written.
@@ -272,11 +272,13 @@ static int16_t v7_log2(int v)
  *
  * bsize is the block size in bytes, a power of 2 between V7_MINBSIZE and
  * V7_MAXBSIZE.  nicfree is the number of free block entries in the
- * superblock and in free list blocks (v7: 50).
+ * superblock and in free list blocks (v7: 50, MUTOS 1700: 100).  mutos
+ * enables the MUTOS 1700 rules: the s_clean byte at the end of the
+ * superblock, and s_tfree/s_tinode kept up to date.
  *
  * Must be called before the filesystem is mounted or created.
  */
-int v7_setfsparams(int bsize, int nicfree)
+int v7_setfsparams(int bsize, int nicfree, int mutos)
 {
     int16_t bshift = v7_log2(bsize);
     if (bshift < 0 || bsize < V7_MINBSIZE || bsize > V7_MAXBSIZE)
@@ -293,15 +295,16 @@ int v7_setfsparams(int bsize, int nicfree)
     v7_fsparams.inopb = (int16_t)(bsize / sizeof(struct v7_dinode));
     v7_fsparams.inoshift = v7_log2(v7_fsparams.inopb);
     v7_fsparams.nicfree = (int16_t)nicfree;
+    v7_fsparams.mutos = (int16_t)(mutos != 0);
     return 0;
 }
 
 /* The on-disk superblock is the in-core struct filsys with s_free[]
- * cut to NICFREE entries. */
+ * cut to NICFREE entries, and without s_clean unless MUTOS rules apply. */
 enum {
     V7_SB_FREEOFF = offsetof(struct v7_filsys, s_free),
     V7_SB_TAILOFF = offsetof(struct v7_filsys, s_ninode),
-    V7_SB_TAILLEN = sizeof(struct v7_filsys) - offsetof(struct v7_filsys, s_ninode),
+    V7_SB_TAILLEN = offsetof(struct v7_filsys, s_clean) - offsetof(struct v7_filsys, s_ninode),
 };
 
 /** Convert a superblock from its on-disk layout to struct filsys. */
@@ -313,6 +316,8 @@ void v7_sbunpack(const void *dsk, struct v7_filsys *fp)
     memset(fp, 0, sizeof(*fp));
     memcpy(fp, d, V7_SB_FREEOFF + freelen);
     memcpy((char *)fp + V7_SB_TAILOFF, d + V7_SB_FREEOFF + freelen, V7_SB_TAILLEN);
+    if (MUTOSFS)
+        fp->s_clean = d[V7_SB_FREEOFF + freelen + V7_SB_TAILLEN];
 }
 
 /** Convert a superblock from struct filsys to its on-disk layout. */
@@ -323,6 +328,8 @@ void v7_sbpack(const struct v7_filsys *fp, void *dsk)
     memcpy(d, v7_sbraw, BSIZE);
     memcpy(d, fp, V7_SB_FREEOFF + freelen);
     memcpy(d + V7_SB_FREEOFF + freelen, (const char *)fp + V7_SB_TAILOFF, V7_SB_TAILLEN);
+    if (MUTOSFS)
+        d[V7_SB_FREEOFF + freelen + V7_SB_TAILLEN] = fp->s_clean;
     memcpy(v7_sbraw, d, BSIZE);
 }
 

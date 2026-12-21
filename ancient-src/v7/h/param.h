@@ -95,6 +95,7 @@
 #define	DIRSIZ	14		/* max characters per directory */
 #define	NICINOD	100		/* number of superblock inodes */
 #define	NICFREE	(v7_fsparams.nicfree)	/* number of superblock free blocks (v7: 50) */
+#define	MUTOSFS	(v7_fsparams.mutos)	/* MUTOS 1700 superblock rules in effect */
 #define	INFSIZE	138		/* size of per-proc info for users */
 #define	CBSIZE	14		/* number of chars in a clist block */
 #define	CROUND	017		/* clist rounding: sizeof(int *) + CBSIZE - 1*/

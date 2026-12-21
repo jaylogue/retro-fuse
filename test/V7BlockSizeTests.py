@@ -18,7 +18,7 @@
 
 #
 # @file  Test cases for the retro-fuse v7 handler with block sizes other
-#        than 512 (-o blocksize).
+#        than 512 (-o blocksize) and the MUTOS 1700 layout (-o mutos).
 #
 # No simulator is available for these filesystems, so instead of checking
 # the filesystem on an original system, the final test reads the image with
@@ -34,20 +34,23 @@ from RetroFuseTestBase import RetroFuseTestBase
 from __main__ import testOpts
 
 class V7FsImage:
-    '''Minimal reader for a v7 filesystem image with any block size.
-       Longs are in PDP-11 word order.'''
+    '''Minimal reader for a v7 filesystem image with any block size, in the
+       v7 (NICFREE 50) or MUTOS 1700 (NICFREE 100, s_clean, s_tfree/s_tinode)
+       superblock layout.  Longs are in PDP-11 word order.'''
 
+    S_CLEAN = 0o106
     IFMT = 0o170000
     IFDIR = 0o040000
     IFCHR = 0o020000
     IFBLK = 0o060000
 
-    def __init__(self, fileName, offset=0, bsize=512):
+    def __init__(self, fileName, offset=0, bsize=512, mutos=False):
         '''offset is in 512-byte blocks'''
         self.BSIZE = bsize
-        self.NICFREE = 50
+        self.NICFREE = 100 if mutos else 50
         self.INOPB = bsize // 64
         self.NINDIR = bsize // 4
+        self.mutos = mutos
         with open(fileName, 'rb') as f:
             f.seek(offset * 512)
             self.img = f.read()
@@ -60,6 +63,9 @@ class V7FsImage:
         self.ninode = struct.unpack_from('<h', sb, o)[0]
         o += 2 + 2*100 + 4
         self.time = self.long(sb, o)
+        self.tfree = self.long(sb, o + 4)
+        self.tinode = struct.unpack_from('<H', sb, o + 8)[0]
+        self.clean = sb[o + 26] if mutos else None
 
     def block(self, n):
         return self.img[n*self.BSIZE:(n+1)*self.BSIZE]
@@ -118,6 +124,8 @@ class V7FsImage:
     def check(self):
         '''Checks the image, returns a list of error strings.'''
         errs = []
+        if self.mutos and self.clean != self.S_CLEAN:
+            errs.append('s_clean is 0%o, expected 0%o' % (self.clean, self.S_CLEAN))
         ninodes = (self.isize - 2) * self.INOPB
         used = {}
         freeInodes = 0
@@ -143,6 +151,10 @@ class V7FsImage:
         missing = (self.fsize - self.isize) - len(used) - len(set(freeBlocks))
         if missing != 0:
             errs.append('%d blocks missing' % missing)
+        if self.mutos and self.tfree != len(freeBlocks):
+            errs.append('s_tfree is %d, free list has %d blocks' % (self.tfree, len(freeBlocks)))
+        if self.mutos and self.tinode != freeInodes:
+            errs.append('s_tinode is %d, %d inodes are free' % (self.tinode, freeInodes))
         return errs
 
 
@@ -153,6 +165,7 @@ class V7BlockSizeTestBase(RetroFuseTestBase, FileIOTests):
 
     fsInitOpts = [ '-oinitfs' ]
     blockSize = 512
+    mutos = False
     # fssize and fsoffset are in filesystem blocks
     fsSize = 40000
     fsOffset = 100
@@ -172,15 +185,23 @@ class V7BlockSizeTestBase(RetroFuseTestBase, FileIOTests):
     def test_99_FilesystemCheck(self):
         '''Filesystem Check
            Reads the filesystem image with an independent reader and checks
-           block allocation and the free list.
+           block allocation and the free list (and, for MUTOS, s_tfree,
+           s_tinode and s_clean).
            '''
 
         type(self).unmountFS()
 
-        fs = V7FsImage(self.fsImage, offset=self.fsOffset * self.blockSize // 512, bsize=self.blockSize)
+        fs = V7FsImage(self.fsImage, offset=self.fsOffset * self.blockSize // 512, bsize=self.blockSize, mutos=self.mutos)
         self.assertEqual(fs.fsize, self.fsSize)
         errs = fs.check()
         self.assertEqual(errs, [])
+
+
+class V7MutosFileIOTests(V7BlockSizeTestBase, unittest.TestCase):
+    '''File I/O tests for retro-fuse v7 handler, MUTOS 1700 layout (-o mutos, 1024-byte blocks).'''
+    blockSize = 1024
+    mutos = True
+    fsMountOpts = [ '-omutos,fssize=40000,fsoffset=100,use_ino' ]
 
 
 class V7Block1KFileIOTests(V7BlockSizeTestBase, unittest.TestCase):

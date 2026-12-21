@@ -75,13 +75,15 @@ int retrofuse_parseinitfsopt(struct retrofuse_config *cfg, const char *arg)
     return -1;
 }
 
-/* Set the filesystem block size from the -o blocksize option. */
+/* Set the filesystem block size and superblock layout from the
+   -o blocksize and -o mutos options.  -o mutos implies a block size
+   of 1024 unless -o blocksize is given. */
 int retrofuse_checkconfig(const struct retrofuse_config * cfg)
 {
     uint32_t blocksize = cfg->blocksize;
     if (blocksize == 0)
-        blocksize = V7FS_DEFAULT_BLOCK_SIZE;
-    int res = v7fs_setfsparams(blocksize);
+        blocksize = cfg->mutos ? 1024 : V7FS_DEFAULT_BLOCK_SIZE;
+    int res = v7fs_setfsparams(blocksize, cfg->mutos ? V7FS_LAYOUT_MUTOS : V7FS_LAYOUT_V7);
     if (res != 0) {
         fprintf(stderr, "%s: ERROR: Unsupported block size: %" PRIu32 " (expected 512 or 1024)\n",
                 retrofuse_cmdname, blocksize);
@@ -201,9 +203,16 @@ void retrofuse_showhelp()
         "        Block size of the filesystem: 512 (standard v7, the default)\n"
         "        or 1024.\n"
         "\n"
+        "  -o mutos\n"
+        "        Use the MUTOS 1700 superblock layout: 100 entries in the free block\n"
+        "        lists (v7: 50) and an s_clean flag; s_tfree and s_tinode are kept\n"
+        "        up to date.  Implies -o blocksize=1024 unless a block size is given.\n"
+        "        A MUTOS filesystem that was not cleanly unmounted can only be\n"
+        "        mounted with -o ro.\n"
+        "\n"
         "  -o fssize=<blocks>\n"
         "        The size of the filesystem, in filesystem blocks (512 bytes unless\n"
-        "        -o blocksize is given). This is used to\n"
+        "        -o blocksize or -o mutos is given). This is used to\n"
         "        constrain I/O on the underlying device/image file.  Defaults to the\n"
         "        size given in the filesystem superblock.\n"
         "\n"

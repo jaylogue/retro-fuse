@@ -57,7 +57,7 @@ extern void v7_refreshclock();
 enum {
     V7_MINBSIZE = 512,      /* smallest supported block size */
     V7_MAXBSIZE = 1024,     /* largest supported block size */
-    V7_MAXNICFREE = 50,     /* largest supported NICFREE */
+    V7_MAXNICFREE = 100,    /* largest supported NICFREE */
 };
 struct v7_fsparams {
     int16_t bsize;          /* BSIZE: block size in bytes */
@@ -67,9 +67,10 @@ struct v7_fsparams {
     int16_t inopb;          /* INOPB: inodes per block */
     int16_t inoshift;       /* log2(INOPB) */
     int16_t nicfree;        /* NICFREE: free block entries in the superblock and in free list blocks */
+    int16_t mutos;          /* MUTOS 1700 rules: s_clean flag, s_tfree/s_tinode kept up to date */
 };
 extern struct v7_fsparams v7_fsparams;
-extern int v7_setfsparams(int bsize, int nicfree);
+extern int v7_setfsparams(int bsize, int nicfree, int mutos);
 extern void v7_sbunpack(const void *dsk, struct v7_filsys *fp);
 extern void v7_sbpack(const struct v7_filsys *fp, void *dsk);
 

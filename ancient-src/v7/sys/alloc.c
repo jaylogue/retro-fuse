@@ -61,11 +61,16 @@ alloc(dev_t dev)
 	}
 	bp = getblk(dev, bno);
 	clrbuf(bp);
+	/* MUTOS keeps the total free block count up to date. */
+	if(MUTOSFS && fp->s_tfree)
+		fp->s_tfree = wswap_int32(wswap_int32(fp->s_tfree) - 1);
 	fp->s_fmod = 1;
 	return(bp);
 
 nospace:
 	fp->s_nfree = 0;
+	if(MUTOSFS)
+		fp->s_tfree = 0;
 	prdev("no space", dev);
 	u.u_error = ENOSPC;
 	return(NULL);
@@ -105,6 +110,8 @@ free(dev_t dev, daddr_t bno)
 		wakeup((caddr_t)&fp->s_flock);
 	}
 	fp->s_free[fp->s_nfree++] = wswap_int32(bno);
+	if(MUTOSFS)
+		fp->s_tfree = wswap_int32(wswap_int32(fp->s_tfree) + 1);
 	fp->s_fmod = 1;
 }
 
@@ -164,6 +171,9 @@ loop:
 		if(ip->i_mode == 0) {
 			for (i=0; i<NADDR; i++)
 				ip->i_un.i_addr[i] = 0;
+			/* MUTOS keeps the total free inode count up to date. */
+			if(MUTOSFS && fp->s_tinode)
+				fp->s_tinode--;
 			fp->s_fmod = 1;
 			return(ip);
 		}
@@ -207,6 +217,8 @@ loop:
 		goto loop;
 	prdev("Out of inodes", dev);
 	u.u_error = ENOSPC;
+	if(MUTOSFS)
+		fp->s_tinode = 0;
 	return(NULL);
 }
 
@@ -223,6 +235,10 @@ ifree(dev_t dev, ino_t ino)
 	register struct filsys *fp;
 
 	fp = getfs(dev);
+	if(MUTOSFS) {
+		fp->s_tinode++;
+		fp->s_fmod = 1;
+	}
 	if(fp->s_ilock)
 		return;
 	if(fp->s_ninode >= NICINOD)

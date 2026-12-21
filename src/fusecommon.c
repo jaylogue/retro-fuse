@@ -46,6 +46,7 @@ static const struct fuse_opt retrofuse_options[] = {
     RETROFUSE_OPT("fssize=%" SCNu32, fssize, 0),
     RETROFUSE_OPT("fsoffset=%" SCNu32, fsoffset, 0),
     RETROFUSE_OPT("blocksize=%" SCNu32, blocksize, 0),
+    RETROFUSE_OPT("mutos", mutos, 1),
     FUSE_OPT_KEY("mapuid", RETROFUSE_OPT_KEY_MAPID),
     FUSE_OPT_KEY("mapuid=", RETROFUSE_OPT_KEY_MAPID),
     FUSE_OPT_KEY("mapgid", RETROFUSE_OPT_KEY_MAPID),

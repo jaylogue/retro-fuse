@@ -57,6 +57,11 @@ enum {
     /** Default filesystem block size (see v7fs_setfsparams())
      */
     V7FS_DEFAULT_BLOCK_SIZE = 512,
+
+    /** Superblock layouts (see v7fs_setfsparams())
+     */
+    V7FS_LAYOUT_V7          = 0,
+    V7FS_LAYOUT_MUTOS       = 1,
 };
 
 /** Free list interleave parameters */
@@ -68,7 +73,7 @@ struct v7fs_flparams
 
 typedef int (*v7fs_enum_dir_funct)(const char *entryname, const struct stat *statbuf, void *context);
 
-extern int v7fs_setfsparams(uint32_t blocksize);
+extern int v7fs_setfsparams(uint32_t blocksize, int layout);
 extern uint32_t v7fs_blocksize();
 extern uint32_t v7fs_maxitablesize();
 extern int v7fs_init(int readonly);
