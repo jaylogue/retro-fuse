@@ -29,9 +29,8 @@ struct statvfs;
 
 enum {
 
-    /** Filesystem block size
-     */
-    V7FS_BLOCK_SIZE         = 512,
+    /* Filesystem sizes are in filesystem blocks, whose size is set with
+     * v7fs_setfsparams() (512 bytes by default). */
 
     /** Maximum filesystem size, in blocks.
      *  Limited to 2^24-1 due to 3-byte block numbers used in on-disk inode structure.
@@ -42,15 +41,6 @@ enum {
      *  (boot block + superblock + inode block + root directory block + 1 block for file data)
      */
     V7FS_MIN_FS_SIZE        = 5,
-
-    /** Number of inodes per block.
-     */
-    V7FS_INODES_PER_BLOCK   = 8,
-
-    /** Maximum size of the inode table, in blocks.
-     *  Limited to 8192 due to 2-byte inode number used in on-disk directory structure.
-     */
-    V7FS_MAX_ITABLE_SIZE    = 65536/V7FS_INODES_PER_BLOCK,
 
     /** Minimum size of the inode table, in blocks.
      */
@@ -63,6 +53,10 @@ enum {
     /** Maximum value for freelist interleave parameter n
      */
     V7FS_MAXFN = 500,
+
+    /** Default filesystem block size (see v7fs_setfsparams())
+     */
+    V7FS_DEFAULT_BLOCK_SIZE = 512,
 };
 
 /** Free list interleave parameters */
@@ -74,6 +68,9 @@ struct v7fs_flparams
 
 typedef int (*v7fs_enum_dir_funct)(const char *entryname, const struct stat *statbuf, void *context);
 
+extern int v7fs_setfsparams(uint32_t blocksize);
+extern uint32_t v7fs_blocksize();
+extern uint32_t v7fs_maxitablesize();
 extern int v7fs_init(int readonly);
 extern int v7fs_shutdown();
 extern int v7fs_mkfs(uint32_t fssize, uint32_t isize, const struct v7fs_flparams *flparams);

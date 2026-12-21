@@ -102,7 +102,7 @@ iinit()
 	cp = geteblk();
 	if(u.u_error)
 		panic("iinit");
-	bcopy(bp->b_un.b_addr, cp->b_un.b_addr, sizeof(struct filsys));
+	v7_sbunpack(bp->b_un.b_addr, cp->b_un.b_filsys);	/* was bcopy() */
 	brelse(bp);
 	mount[0].m_bufp = cp;
 	mount[0].m_dev = rootdev;
@@ -121,7 +121,7 @@ iinit()
  * I/O to be done-- e.g. swbuf for
  * swapping.
  */
-char	buffers[NBUF][BSIZE+BSLOP] __attribute__((aligned(4)));
+char	buffers[NBUF][V7_MAXBSIZE+BSLOP] __attribute__((aligned(4)));
 
 /*
  * Initialize the buffer I/O system by freeing

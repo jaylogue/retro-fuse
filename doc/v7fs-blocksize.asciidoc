@@ -1,0 +1,25 @@
+= v7fs: 1024-byte blocks
+
+== Block size
+
+By default the `v7fs` handler expects the standard Seventh-Edition block size of
+512 bytes. Filesystems with 1024-byte blocks can be mounted with the `blocksize`
+option:
+
+[source,ShellSession]
+----
+$ v7fs -o blocksize=1024 disk.img /mnt/x
+----
+
+Supported values are `512` (the default) and `1024`.
+
+The `fssize` and `fsoffset` options, and the inode table size given with
+`-o initfs=<isize>`, are in filesystem blocks, as with the `bsd29fs` handler. For
+standard 512-byte filesystems their meaning does not change.
+
+== Tests
+
+`make test-v7fs` also runs the file I/O tests with `-o blocksize=1024`
+(`test/V7BlockSizeTests.py`). As no simulator is available for this block size, the
+final check reads the image with an independent Python reader instead of running
+fsck on a simulated system.

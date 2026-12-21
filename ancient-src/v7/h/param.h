@@ -72,14 +72,19 @@
  */
 
 #define	NBPW	sizeof(int16_t)	/* number of bytes in an integer */
-#define	BSIZE	512		/* size of secondary block (bytes) */
+/*
+ * retro-fuse: the block size and the values derived from it are set at
+ * runtime (see v7_setfsparams() in v7adapt.c).  The v7 values are
+ * BSIZE 512, BMASK 0777, BSHIFT 9, NINDIR 128, NMASK 0177, NSHIFT 7.
+ */
+#define	BSIZE	(v7_fsparams.bsize)	/* size of secondary block (bytes) */
 /* BSLOP can be 0 unless you have a TIU/Spider */
 #define	BSLOP	2		/* In case some device needs bigger buffers */
-#define	NINDIR	(BSIZE/sizeof(v7_daddr_t))
-#define	BMASK	0777		/* BSIZE-1 */
-#define	BSHIFT	9		/* LOG2(BSIZE) */
-#define	NMASK	0177		/* NINDIR-1 */
-#define	NSHIFT	7		/* LOG2(NINDIR) */
+#define	NINDIR	(v7_fsparams.nindir)	/* BSIZE/sizeof(daddr_t) */
+#define	BMASK	(v7_fsparams.bsize-1)	/* BSIZE-1 */
+#define	BSHIFT	(v7_fsparams.bshift)	/* LOG2(BSIZE) */
+#define	NMASK	(v7_fsparams.nindir-1)	/* NINDIR-1 */
+#define	NSHIFT	(v7_fsparams.nshift)	/* LOG2(NINDIR) */
 #define	USIZE	16		/* size of user block (*64) */
 #define	UBASE	0140000		/* abs. addr of user block */
 #define	NULL	0
@@ -89,7 +94,7 @@
 #define	SUPERB	((v7_daddr_t)1)	/* block number of the super block */
 #define	DIRSIZ	14		/* max characters per directory */
 #define	NICINOD	100		/* number of superblock inodes */
-#define	NICFREE	50		/* number of superblock free blocks */
+#define	NICFREE	(v7_fsparams.nicfree)	/* number of superblock free blocks (v7: 50) */
 #define	INFSIZE	138		/* size of per-proc info for users */
 #define	CBSIZE	14		/* number of chars in a clist block */
 #define	CROUND	017		/* clist rounding: sizeof(int *) + CBSIZE - 1*/
@@ -102,13 +107,13 @@
 #define stoc(x) ((x)*128)
 
 /* Core clicks (64 bytes) to disk blocks */
-#define	ctod(x)	((x+7)>>3)
+#define	ctod(x)	(((x)+(BSIZE>>6)-1)/(BSIZE>>6))
 
-/* inumber to disk address */
-#define	itod(x)	(daddr_t)(((((uint16_t)x)+15)>>3))
+/* inumber to disk address (v7: ((x+15)>>3)) */
+#define	itod(x)	(daddr_t)(((((uint16_t)x)+2*INOPB-1)>>v7_fsparams.inoshift))
 
-/* inumber to disk offset */
-#define	itoo(x)	(int16_t)((x+15)&07)
+/* inumber to disk offset (v7: ((x+15)&07)) */
+#define	itoo(x)	(int16_t)(((x)+2*INOPB-1)&(INOPB-1))
 
 /* clicks to bytes */
 #define	ctob(x)	(x<<6)

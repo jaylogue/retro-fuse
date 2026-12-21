@@ -51,7 +51,7 @@ alloc(dev_t dev)
 		if ((bp->b_flags&B_ERROR) == 0) {
 			fp->s_nfree = ((FBLKP)(bp->b_un.b_addr))->df_nfree;
 			bcopy((caddr_t)((FBLKP)(bp->b_un.b_addr))->df_free,
-			    (caddr_t)fp->s_free, sizeof(fp->s_free));
+			    (caddr_t)fp->s_free, NICFREE*sizeof(daddr_t));
 		}
 		brelse(bp);
 		fp->s_flock = 0;
@@ -98,7 +98,7 @@ free(dev_t dev, daddr_t bno)
 		((FBLKP)(bp->b_un.b_addr))->df_nfree = fp->s_nfree;
 		bcopy((caddr_t)fp->s_free,
 			(caddr_t)((FBLKP)(bp->b_un.b_addr))->df_free,
-			sizeof(fp->s_free));
+			NICFREE*sizeof(daddr_t));
 		fp->s_nfree = 0;
 		bwrite(bp);
 		fp->s_flock = 0;
@@ -300,7 +300,7 @@ update()
 				continue;
 			fp->s_fmod = 0;
 			fp->s_time = wswap_int32(time);
-			bcopy((caddr_t)fp, bp->b_un.b_addr, BSIZE);
+			v7_sbpack(fp, bp->b_un.b_addr);	/* was bcopy() */
 			bwrite(bp);
 		}
 	for(ip = &inode[0]; ip < &inode[NINODE]; ip++)

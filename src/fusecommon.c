@@ -45,6 +45,7 @@
 static const struct fuse_opt retrofuse_options[] = {
     RETROFUSE_OPT("fssize=%" SCNu32, fssize, 0),
     RETROFUSE_OPT("fsoffset=%" SCNu32, fsoffset, 0),
+    RETROFUSE_OPT("blocksize=%" SCNu32, blocksize, 0),
     FUSE_OPT_KEY("mapuid", RETROFUSE_OPT_KEY_MAPID),
     FUSE_OPT_KEY("mapuid=", RETROFUSE_OPT_KEY_MAPID),
     FUSE_OPT_KEY("mapgid", RETROFUSE_OPT_KEY_MAPID),
@@ -197,6 +198,10 @@ int main(int argc, char *argv[])
     if (cfg.debug) {
         cfg.foreground = 1;
     }
+
+    /* verify the filesystem-specific options. */
+    if (retrofuse_checkconfig(&cfg) != 0)
+        goto exit;
 
     /* if requested, call filesystem-specific code to initialize a new filesystem. */
     if (cfg.initfs) {

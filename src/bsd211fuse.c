@@ -75,6 +75,17 @@ int retrofuse_parseinitfsopt(struct retrofuse_config *cfg, const char *arg)
     return -1;
 }
 
+int retrofuse_checkconfig(const struct retrofuse_config * cfg)
+{
+    /* -o blocksize is only supported by v7fs. */
+    if (cfg->blocksize != 0) {
+        fprintf(stderr, "%s: ERROR: The blocksize option is not supported by this filesystem handler.\n",
+                retrofuse_cmdname);
+        return -1;
+    }
+    return 0;
+}
+
 int retrofuse_checkinitfsconfig(const struct retrofuse_config * cfg)
 {
     /* if given, verify that the fssize argument is within range. */

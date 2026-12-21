@@ -52,6 +52,27 @@ typedef int32_t v7_off_t;
 extern void v7_zerocore();
 extern void v7_refreshclock();
 
+/* Filesystem parameters that the original v7 code had as compile-time
+ * constants in param.h and ino.h, set at runtime by v7_setfsparams(). */
+enum {
+    V7_MINBSIZE = 512,      /* smallest supported block size */
+    V7_MAXBSIZE = 1024,     /* largest supported block size */
+    V7_MAXNICFREE = 50,     /* largest supported NICFREE */
+};
+struct v7_fsparams {
+    int16_t bsize;          /* BSIZE: block size in bytes */
+    int16_t bshift;         /* BSHIFT: log2(BSIZE) */
+    int16_t nindir;         /* NINDIR: block numbers per indirect block */
+    int16_t nshift;         /* NSHIFT: log2(NINDIR) */
+    int16_t inopb;          /* INOPB: inodes per block */
+    int16_t inoshift;       /* log2(INOPB) */
+    int16_t nicfree;        /* NICFREE: free block entries in the superblock and in free list blocks */
+};
+extern struct v7_fsparams v7_fsparams;
+extern int v7_setfsparams(int bsize, int nicfree);
+extern void v7_sbunpack(const void *dsk, struct v7_filsys *fp);
+extern void v7_sbpack(const struct v7_filsys *fp, void *dsk);
+
 /* Convert between little-endian and pdp11-endian byte-ordering */
 static inline int32_t wswap_int32(int32_t v)
 {

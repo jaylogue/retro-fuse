@@ -7,6 +7,9 @@ on modern operating systems. The current version of *retro-fuse* supports mounti
 filesystems created by Fourth-, Fifth-, Sixth-, and Seventh-Edition Research Unix,
 as well as 2.9BSD and 2.11BSD. It can also initialize such filesystems.
 
+The `v7fs` handler also supports filesystems with 1024-byte blocks; see
+link:doc/v7fs-blocksize.asciidoc[v7fs block sizes].
+
 The design of *retro-fuse* is novel in that it incorporates original source code
 from historic Unix kernels. The ancient code has been "lightly modernized" to be
 palatable to current compilers and adapted to run in userspace. This approach (made

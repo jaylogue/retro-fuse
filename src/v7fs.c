@@ -62,10 +62,8 @@
 #include "h/conf.h"
 #include "v7unadapt.h"
 
-enum {
-    NIPB = (BSIZE/sizeof(struct v7_dinode)), /* from mkfs.c, same as INOPB */
-    NDIRECT = (BSIZE/sizeof(struct v7_direct))
-};
+#define NIPB (BSIZE/sizeof(struct v7_dinode)) /* from mkfs.c, same as INOPB */
+#define NDIRECT (BSIZE/sizeof(struct v7_direct))
 
 static int v7fs_initialized = 0;
 
@@ -125,13 +123,36 @@ int v7fs_init(int readonly)
 
     struct v7_filsys *fs = v7_getfs(v7_rootdev);
 
+    /* check the free list counts in the raw superblock (v7_getfs() has
+     * already reset them if they were out of range).  For a standard v7
+     * filesystem this only gives a warning, as in the original v7 kernel.
+     * With another block size, bad counts usually mean that the block
+     * size does not match the filesystem, so refuse to mount. */
+    {
+        struct v7_buf *bp = v7_bread(v7_rootdev, SUPERB);
+        struct v7_filsys tmpfs;
+        v7_sbunpack(bp->b_un.b_addr, &tmpfs);
+        v7_brelse(bp);
+        if (tmpfs.s_nfree < 0 || tmpfs.s_nfree > NICFREE || tmpfs.s_ninode < 0 || tmpfs.s_ninode > NICINOD) {
+            if (BSIZE != V7FS_DEFAULT_BLOCK_SIZE) {
+                fprintf(stderr, "V7FS ERROR: bad free list counts in superblock (s_nfree %d, s_ninode %d); "
+                                "wrong block size (-o blocksize)?\n",
+                        tmpfs.s_nfree, tmpfs.s_ninode);
+                v7_zerocore();
+                return -EINVAL;
+            }
+            fprintf(stderr, "V7FS WARNING: bad free list counts in superblock (s_nfree %d, s_ninode %d)\n",
+                    tmpfs.s_nfree, tmpfs.s_ninode);
+        }
+    }
+
     /* if the size of the underlying virtual disk is unknown, or
        is smaller than the size declared in the filesystem superblock
        set the virtual disk size to the size from the superblock. */
     off_t dsksize = dsk_getsize();
-    v7_daddr_t fsize = wswap_int32(fs->s_fsize);
+    off_t fsize = (off_t)wswap_int32(fs->s_fsize) * (BSIZE / DSK_BLKSIZE); /* adjust to 512-byte blocks */
     if (dsksize == 0 || dsksize > fsize)
-        dsk_setsize((off_t)fsize);
+        dsk_setsize(fsize);
 
     /* mark the filesystem read-only if requested. */
     if (readonly)
@@ -198,7 +219,7 @@ int v7fs_mkfs(uint32_t fssize, uint32_t isize, const struct v7fs_flparams *flpar
     /* enforce min/max inode table size.  max size is limited by the size of
      * integer used to store inode numbers (uint16_t) and the overall size
      * of the filesystem. */
-    if (isize < V7FS_MIN_ITABLE_SIZE || isize > V7FS_MAX_ITABLE_SIZE || isize > (fssize - 4))
+    if (isize < V7FS_MIN_ITABLE_SIZE || isize > v7fs_maxitablesize() || isize > (fssize - 4))
         return -EINVAL;
 
     /* adjust interleave values as needed (based on logic in v7 mkfs) */
@@ -1197,8 +1218,8 @@ int v7fs_statfs(const char *pathname, struct statvfs *statvfsbuf)
 
     fp = v7_getfs(v7_rootdev);
 
-    statvfsbuf->f_bsize = 512;
-    statvfsbuf->f_frsize = 512;
+    statvfsbuf->f_bsize = BSIZE;
+    statvfsbuf->f_frsize = BSIZE;
     statvfsbuf->f_blocks = wswap_int32(fp->s_fsize);
     statvfsbuf->f_files = (fp->s_isize - 2) * INOPB;
     statvfsbuf->f_namemax = DIRSIZ;
@@ -1283,6 +1304,31 @@ int v7fs_statfs(const char *pathname, struct statvfs *statvfsbuf)
     }
 
     return 0;
+}
+
+/** Set the filesystem block size.
+ *
+ * blocksize is 512 (standard v7) or 1024.
+ * Must be called before v7fs_init() or v7fs_mkfs().
+ */
+int v7fs_setfsparams(uint32_t blocksize)
+{
+    if (v7fs_initialized)
+        return -EBUSY;
+    return v7_setfsparams((int)blocksize, 50);
+}
+
+/** Get the filesystem block size, in bytes. */
+uint32_t v7fs_blocksize()
+{
+    return (uint32_t)BSIZE;
+}
+
+/** Get the maximum size of the inode table, in blocks.
+ *  Limited by the 2-byte inode numbers in directory entries. */
+uint32_t v7fs_maxitablesize()
+{
+    return 65536 / INOPB;
 }
 
 /** Set the real and/or effective user ids for filesystem operations.

@@ -128,7 +128,10 @@ elif fsHandlerBaseName == 'bsd29fs':
     testSuite = unittest.TestLoader().loadTestsFromModule(BSD29Tests)
 elif fsHandlerBaseName == 'v7fs':
     import V7Tests
+    import V7BlockSizeTests
     testSuite = unittest.TestLoader().loadTestsFromModule(V7Tests)
+    # 1024-byte blocks (-o blocksize)
+    testSuite.addTests(unittest.TestLoader().loadTestsFromModule(V7BlockSizeTests))
 elif fsHandlerBaseName == 'v6fs':
     import V6Tests
     testSuite = unittest.TestLoader().loadTestsFromModule(V6Tests)
