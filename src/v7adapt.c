@@ -46,6 +46,8 @@
 #include "h/inode.h"
 #include "h/filsys.h"
 #include "h/mount.h"
+#include "h/ino.h"
+#include <stddef.h>
 
 static int16_t v7_dsk_open(dev_t dev, int16_t flag);
 static int16_t v7_dsk_close(dev_t dev, int16_t flag);
@@ -60,6 +62,17 @@ struct v7_inode v7_inode[NINODE];
 struct v7_buf v7_buf[NBUF];
 struct v7_file v7_file[NFILE];
 struct v7_buf v7_bfreelist;
+
+/* Filesystem parameters, standard v7 values by default. */
+struct v7_fsparams v7_fsparams = {
+    .bsize = 512, .bshift = 9, .nindir = 128, .nshift = 7,
+    .inopb = 8, .inoshift = 3, .nicfree = 50, .mutos = 0
+};
+
+/* On-disk image of the superblock block, as last read or written.
+   v7_sbpack() writes the superblock fields over it, which keeps any
+   other bytes in the superblock block as they were. */
+static char v7_sbraw[V7_MAXBSIZE];
 struct v7_mount v7_mount[NMOUNT];
 
 dev_t	v7_rootdev;                             /* root device number (always 0) */
@@ -224,10 +237,13 @@ static int16_t v7_dsk_strategy(struct v7_buf *bp)
     /* perform a synchronous read/write of the underlying device/image file
        by forwarding the operation to the dskio layer. */
     int ioRes;
+    /* convert the filesystem block number (BSIZE units) to a disk block
+       number (DSK_BLKSIZE units), like fsbtodb() in 2.9BSD. */
+    off_t dskblkno = (off_t)bp->b_blkno * (BSIZE / DSK_BLKSIZE);
     if ((bp->b_flags & B_READ) != 0)
-        ioRes = dsk_read(bp->b_blkno, bp->b_un.b_addr, bp->b_bcount);
+        ioRes = dsk_read(dskblkno, bp->b_un.b_addr, bp->b_bcount);
     else
-        ioRes = dsk_write(bp->b_blkno, bp->b_un.b_addr, bp->b_bcount);
+        ioRes = dsk_write(dskblkno, bp->b_un.b_addr, bp->b_bcount);
     if (ioRes != 0)
         bp->b_flags |= B_ERROR;
 
@@ -244,6 +260,79 @@ static int16_t v7_dsk_strategy(struct v7_buf *bp)
  * Utility functions
  */
 
+static int16_t v7_log2(int v)
+{
+    int16_t l = 0;
+    while ((1 << l) < v)
+        l++;
+    return ((1 << l) == v) ? l : -1;
+}
+
+/** Set the filesystem block size and superblock layout.
+ *
+ * bsize is the block size in bytes, a power of 2 between V7_MINBSIZE and
+ * V7_MAXBSIZE.  nicfree is the number of free block entries in the
+ * superblock and in free list blocks (v7: 50, MUTOS 1700: 100).  mutos
+ * enables the MUTOS 1700 rules: the s_clean byte at the end of the
+ * superblock, and s_tfree/s_tinode kept up to date.
+ *
+ * Must be called before the filesystem is mounted or created.
+ */
+int v7_setfsparams(int bsize, int nicfree, int mutos)
+{
+    int16_t bshift = v7_log2(bsize);
+    if (bshift < 0 || bsize < V7_MINBSIZE || bsize > V7_MAXBSIZE)
+        return -EINVAL;
+    if (nicfree < 1 || nicfree > V7_MAXNICFREE)
+        return -EINVAL;
+    /* the free block list must fit in a block, and the superblock too. */
+    if ((int)(offsetof(struct v7_filsys, s_free) + 4*nicfree + (sizeof(struct v7_filsys) - offsetof(struct v7_filsys, s_ninode))) > bsize)
+        return -EINVAL;
+    v7_fsparams.bsize = (int16_t)bsize;
+    v7_fsparams.bshift = bshift;
+    v7_fsparams.nindir = (int16_t)(bsize / sizeof(v7_daddr_t));
+    v7_fsparams.nshift = v7_log2(v7_fsparams.nindir);
+    v7_fsparams.inopb = (int16_t)(bsize / sizeof(struct v7_dinode));
+    v7_fsparams.inoshift = v7_log2(v7_fsparams.inopb);
+    v7_fsparams.nicfree = (int16_t)nicfree;
+    v7_fsparams.mutos = (int16_t)(mutos != 0);
+    return 0;
+}
+
+/* The on-disk superblock is the in-core struct filsys with s_free[]
+ * cut to NICFREE entries, and without s_clean unless MUTOS rules apply. */
+enum {
+    V7_SB_FREEOFF = offsetof(struct v7_filsys, s_free),
+    V7_SB_TAILOFF = offsetof(struct v7_filsys, s_ninode),
+    V7_SB_TAILLEN = offsetof(struct v7_filsys, s_clean) - offsetof(struct v7_filsys, s_ninode),
+};
+
+/** Convert a superblock from its on-disk layout to struct filsys. */
+void v7_sbunpack(const void *dsk, struct v7_filsys *fp)
+{
+    const char *d = (const char *)dsk;
+    size_t freelen = NICFREE * sizeof(v7_daddr_t);
+    memcpy(v7_sbraw, d, BSIZE);
+    memset(fp, 0, sizeof(*fp));
+    memcpy(fp, d, V7_SB_FREEOFF + freelen);
+    memcpy((char *)fp + V7_SB_TAILOFF, d + V7_SB_FREEOFF + freelen, V7_SB_TAILLEN);
+    if (MUTOSFS)
+        fp->s_clean = d[V7_SB_FREEOFF + freelen + V7_SB_TAILLEN];
+}
+
+/** Convert a superblock from struct filsys to its on-disk layout. */
+void v7_sbpack(const struct v7_filsys *fp, void *dsk)
+{
+    char *d = (char *)dsk;
+    size_t freelen = NICFREE * sizeof(v7_daddr_t);
+    memcpy(d, v7_sbraw, BSIZE);
+    memcpy(d, fp, V7_SB_FREEOFF + freelen);
+    memcpy(d + V7_SB_FREEOFF + freelen, (const char *)fp + V7_SB_TAILOFF, V7_SB_TAILLEN);
+    if (MUTOSFS)
+        d[V7_SB_FREEOFF + freelen + V7_SB_TAILLEN] = fp->s_clean;
+    memcpy(v7_sbraw, d, BSIZE);
+}
+
 /** Clear kernel data structures and globals.
  */
 void v7_zerocore()
@@ -255,6 +344,7 @@ void v7_zerocore()
     memset(v7_file, 0, sizeof(v7_file));
     memset(&v7_bfreelist, 0, sizeof(v7_bfreelist));
     memset(&v7_time, 0, sizeof(v7_time));
+    memset(v7_sbraw, 0, sizeof(v7_sbraw));
     v7_rootdev = 0;
     v7_nblkdev = 0;
     v7_nchrdev = 0;

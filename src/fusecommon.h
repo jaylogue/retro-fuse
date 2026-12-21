@@ -32,6 +32,8 @@ struct retrofuse_config {
     const char *dskfilename;
     uint32_t fssize;
     uint32_t fsoffset;
+    uint32_t blocksize; /* filesystem block size (-o blocksize, v7fs only), 0 if not given */
+    int mutos;          /* MUTOS 1700 superblock layout (-o mutos, v7fs only) */
     const char *mountpoint;
     int overwrite;
     int readonly;
@@ -58,6 +60,7 @@ extern const uint32_t retrofuse_maxuidgid;
 extern int retrofuse_parseinitfsopt(struct retrofuse_config *cfg, const char *arg);
 extern int retrofuse_adduidmap(uid_t hostid, uint32_t fsid);
 extern int retrofuse_addgidmap(gid_t hostid, uint32_t fsid);
+extern int retrofuse_checkconfig(const struct retrofuse_config * cfg);
 extern int retrofuse_checkinitfsconfig(const struct retrofuse_config * cfg);
 extern int retrofuse_initfs(const struct retrofuse_config * cfg);
 extern int retrofuse_mount(const struct retrofuse_config * cfg);

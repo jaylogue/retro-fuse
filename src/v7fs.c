@@ -62,12 +62,18 @@
 #include "h/conf.h"
 #include "v7unadapt.h"
 
-enum {
-    NIPB = (BSIZE/sizeof(struct v7_dinode)), /* from mkfs.c, same as INOPB */
-    NDIRECT = (BSIZE/sizeof(struct v7_direct))
-};
+#define NIPB (BSIZE/sizeof(struct v7_dinode)) /* from mkfs.c, same as INOPB */
+#define NDIRECT (BSIZE/sizeof(struct v7_direct))
+
+#ifdef EUCLEAN
+#define EV7FS_UNCLEAN EUCLEAN
+#else
+#define EV7FS_UNCLEAN EIO
+#endif
 
 static int v7fs_initialized = 0;
+
+static int v7fs_ismutosfs();
 
 static struct idmap v7fs_uidmap = {
     .entrycount = 0,
@@ -125,17 +131,68 @@ int v7fs_init(int readonly)
 
     struct v7_filsys *fs = v7_getfs(v7_rootdev);
 
+    /* refuse to mount a MUTOS 1700 filesystem without -o mutos, as its
+     * superblock would be misread. */
+    if (!MUTOSFS && v7fs_ismutosfs()) {
+        fprintf(stderr, "V7FS ERROR: this looks like a MUTOS 1700 filesystem; mount it with -o mutos\n");
+        v7_zerocore();
+        return -EINVAL;
+    }
+
+    /* check the free list counts in the raw superblock (v7_getfs() has
+     * already reset them if they were out of range).  For a standard v7
+     * filesystem this only gives a warning, as in the original v7 kernel.
+     * With another block size or layout, bad counts usually mean that the
+     * options do not match the filesystem, so refuse to mount. */
+    {
+        struct v7_buf *bp = v7_bread(v7_rootdev, SUPERB);
+        struct v7_filsys tmpfs;
+        v7_sbunpack(bp->b_un.b_addr, &tmpfs);
+        v7_brelse(bp);
+        if (tmpfs.s_nfree < 0 || tmpfs.s_nfree > NICFREE || tmpfs.s_ninode < 0 || tmpfs.s_ninode > NICINOD) {
+            if (BSIZE != V7FS_DEFAULT_BLOCK_SIZE || MUTOSFS) {
+                fprintf(stderr, "V7FS ERROR: bad free list counts in superblock (s_nfree %d, s_ninode %d); "
+                                "wrong block size or superblock layout (-o blocksize, -o mutos)?\n",
+                        tmpfs.s_nfree, tmpfs.s_ninode);
+                v7_zerocore();
+                return -EINVAL;
+            }
+            fprintf(stderr, "V7FS WARNING: bad free list counts in superblock (s_nfree %d, s_ninode %d)\n",
+                    tmpfs.s_nfree, tmpfs.s_ninode);
+        }
+    }
+
     /* if the size of the underlying virtual disk is unknown, or
        is smaller than the size declared in the filesystem superblock
        set the virtual disk size to the size from the superblock. */
     off_t dsksize = dsk_getsize();
-    v7_daddr_t fsize = wswap_int32(fs->s_fsize);
+    off_t fsize = (off_t)wswap_int32(fs->s_fsize) * (BSIZE / DSK_BLKSIZE); /* adjust to 512-byte blocks */
     if (dsksize == 0 || dsksize > fsize)
-        dsk_setsize((off_t)fsize);
+        dsk_setsize(fsize);
+
+    /* Like the MUTOS mount system call, refuse to mount a MUTOS filesystem
+     * read-write if it was not cleanly unmounted.  Read-only mounts are
+     * allowed, with a warning. */
+    if (MUTOSFS && fs->s_clean != S_CLEAN) {
+        if (!readonly) {
+            fprintf(stderr, "V7FS ERROR: filesystem was not cleanly unmounted (s_clean = 0%o); "
+                            "run fsck on MUTOS or mount with -o ro\n", (uint8_t)fs->s_clean);
+            v7_zerocore();
+            return -EV7FS_UNCLEAN;
+        }
+        fprintf(stderr, "V7FS WARNING: filesystem was not cleanly unmounted (s_clean = 0%o)\n", (uint8_t)fs->s_clean);
+    }
 
     /* mark the filesystem read-only if requested. */
     if (readonly)
         fs->s_ronly = 1;
+    else if (MUTOSFS) {
+        /* mark the filesystem as in use until it is unmounted, as MUTOS does. */
+        fs->s_clean = 0;
+        fs->s_fmod = 1;
+        v7_update();
+        dsk_flush();
+    }
 
     /* get the root directory inode. */
     v7_rootdir = v7_iget(v7_rootdev, ROOTINO);
@@ -157,6 +214,13 @@ int v7fs_shutdown()
 {
     int res = 0;
     if (v7fs_initialized) {
+        /* mark a MUTOS filesystem as properly closed, as the MUTOS umount
+         * system call does. */
+        struct v7_filsys *fs = v7_getfs(v7_rootdev);
+        if (MUTOSFS && !fs->s_ronly) {
+            fs->s_clean = S_CLEAN;
+            fs->s_fmod = 1;
+        }
         res = v7fs_sync();
         v7_zerocore();
         v7fs_initialized = 0;
@@ -198,7 +262,7 @@ int v7fs_mkfs(uint32_t fssize, uint32_t isize, const struct v7fs_flparams *flpar
     /* enforce min/max inode table size.  max size is limited by the size of
      * integer used to store inode numbers (uint16_t) and the overall size
      * of the filesystem. */
-    if (isize < V7FS_MIN_ITABLE_SIZE || isize > V7FS_MAX_ITABLE_SIZE || isize > (fssize - 4))
+    if (isize < V7FS_MIN_ITABLE_SIZE || isize > v7fs_maxitablesize() || isize > (fssize - 4))
         return -EINVAL;
 
     /* adjust interleave values as needed (based on logic in v7 mkfs) */
@@ -236,12 +300,21 @@ int v7fs_mkfs(uint32_t fssize, uint32_t isize, const struct v7fs_flparams *flpar
     bp = v7_getblk(v7_rootdev, -1);
     v7_clrbuf(bp);
     fp = (struct v7_filsys *)bp->b_un.b_addr;
+    memset(fp, 0, sizeof(*fp)); /* in-core superblock can be bigger than BSIZE bytes */
     fp->s_isize = isize + 2; /* adjusted to point to the block beyond the i-list */
     fp->s_fsize = wswap_int32(fssize);
     fp->s_n = (int16_t)fn;
     fp->s_m = (int16_t)fm;
     fp->s_tfree = 0;
     fp->s_tinode = 0;
+    if (MUTOSFS) {
+        /* MUTOS maintains s_tfree and s_tinode.  s_tfree is counted up by
+         * v7_free() while the free list is built (and down by v7_alloc()
+         * for the root directory).  All inodes except 1 (bad block file)
+         * and 2 (root directory) are free. */
+        fp->s_tinode = (v7_ino_t)(isize * INOPB - 2);
+        fp->s_clean = S_CLEAN;
+    }
     fp->s_time = wswap_int32(v7_time);
     fp->s_fmod = 1;
 
@@ -1197,15 +1270,15 @@ int v7fs_statfs(const char *pathname, struct statvfs *statvfsbuf)
 
     fp = v7_getfs(v7_rootdev);
 
-    statvfsbuf->f_bsize = 512;
-    statvfsbuf->f_frsize = 512;
+    statvfsbuf->f_bsize = BSIZE;
+    statvfsbuf->f_frsize = BSIZE;
     statvfsbuf->f_blocks = wswap_int32(fp->s_fsize);
     statvfsbuf->f_files = (fp->s_isize - 2) * INOPB;
     statvfsbuf->f_namemax = DIRSIZ;
 
     /* count the number of free blocks.
      *
-     * The freelist consist of a table of NICFREE (50) block numbers located
+     * The freelist consist of a table of NICFREE (50; MUTOS: 100) block numbers located
      * in the filesystem superblock (fp->s_free).  Each entry in this table
      * can contain the block number of a free block.  The number of entries
      * that actually contain free block numbers (starting at index 0 in the
@@ -1283,6 +1356,64 @@ int v7fs_statfs(const char *pathname, struct statvfs *statvfsbuf)
     }
 
     return 0;
+}
+
+/** Set the filesystem block size and superblock layout.
+ *
+ * blocksize is 512 (standard v7) or 1024.  layout selects the
+ * superblock layout: V7FS_LAYOUT_V7 (NICFREE 50) or V7FS_LAYOUT_MUTOS
+ * (MUTOS 1700: NICFREE 100, s_clean flag, s_tfree/s_tinode kept up to date).
+ * Must be called before v7fs_init() or v7fs_mkfs().
+ */
+int v7fs_setfsparams(uint32_t blocksize, int layout)
+{
+    if (v7fs_initialized)
+        return -EBUSY;
+    if (layout == V7FS_LAYOUT_MUTOS)
+        return v7_setfsparams((int)blocksize, 100, 1);
+    return v7_setfsparams((int)blocksize, 50, 0);
+}
+
+/** Check whether the disk holds a MUTOS 1700 filesystem.
+ *
+ * Reads the MUTOS superblock position (bytes 1024-2047) directly and
+ * checks the s_clean magic value together with plausible sizes and
+ * free list counts, using the MUTOS superblock layout (NICFREE 100).
+ */
+static int v7fs_ismutosfs()
+{
+    enum {
+        MUTOS_BSIZE = 1024,
+        MUTOS_SB_ISIZE = 0, MUTOS_SB_FSIZE = 2, MUTOS_SB_NFREE = 6,
+        MUTOS_SB_NINODE = 408, MUTOS_SB_CLEAN = 640
+    };
+    uint8_t sb[MUTOS_BSIZE];
+    if (dsk_read(MUTOS_BSIZE / DSK_BLKSIZE, sb, sizeof(sb)) != 0)
+        return 0;
+    uint16_t isize = (uint16_t)(sb[MUTOS_SB_ISIZE] | (sb[MUTOS_SB_ISIZE+1] << 8));
+    uint32_t fsize = ((uint32_t)sb[MUTOS_SB_FSIZE] << 16) | ((uint32_t)sb[MUTOS_SB_FSIZE+1] << 24)
+                   | (uint32_t)sb[MUTOS_SB_FSIZE+2] | ((uint32_t)sb[MUTOS_SB_FSIZE+3] << 8);
+    int16_t nfree = (int16_t)(sb[MUTOS_SB_NFREE] | (sb[MUTOS_SB_NFREE+1] << 8));
+    int16_t ninode = (int16_t)(sb[MUTOS_SB_NINODE] | (sb[MUTOS_SB_NINODE+1] << 8));
+    off_t dsksize = dsk_getsize();
+    return sb[MUTOS_SB_CLEAN] == S_CLEAN
+        && isize > 2 && isize < fsize
+        && (dsksize == 0 || (off_t)fsize * (MUTOS_BSIZE / DSK_BLKSIZE) <= dsksize)
+        && nfree >= 0 && nfree <= 100
+        && ninode >= 0 && ninode <= NICINOD;
+}
+
+/** Get the filesystem block size, in bytes. */
+uint32_t v7fs_blocksize()
+{
+    return (uint32_t)BSIZE;
+}
+
+/** Get the maximum size of the inode table, in blocks.
+ *  Limited by the 2-byte inode numbers in directory entries. */
+uint32_t v7fs_maxitablesize()
+{
+    return 65536 / INOPB;
 }
 
 /** Set the real and/or effective user ids for filesystem operations.
